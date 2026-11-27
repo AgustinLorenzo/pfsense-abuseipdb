@@ -239,7 +239,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             }
         }
     }
-    foreach (array('alerts_file', 'block_log_file', 'wan') as $req) {
+    $required_fields = array('block_log_file', 'wan');
+    if (($new['detection_source'] ?? 'pf') === 'suricata') {
+        $required_fields[] = 'alerts_file';
+    }
+    foreach ($required_fields as $req) {
         if ($new[$req] === '') {
             $input_errors[] = sprintf(gettext('%s is required.'), $fields[$req][0]);
         }
