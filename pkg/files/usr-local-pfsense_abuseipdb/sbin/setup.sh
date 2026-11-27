@@ -10,7 +10,13 @@ register_config() {
 <?php
 global $config;
 require_once("/etc/inc/config.inc");
-$config = parse_config(true);
+// parse_config() was removed in newer pfSense releases. Keep compatibility
+// with older versions while loading the config through the current API.
+if (function_exists('parse_config')) {
+    $config = parse_config(true);
+} else {
+    config_read_file(true, false);
+}
 
 $name = 'pfsense_abuseipdb';
 $svc = array(
@@ -64,7 +70,11 @@ unregister_config() {
 <?php
 global $config;
 require_once("/etc/inc/config.inc");
-$config = parse_config(true);
+if (function_exists('parse_config')) {
+    $config = parse_config(true);
+} else {
+    config_read_file(true, false);
+}
 
 $name = 'pfsense_abuseipdb';
 $services = config_get_path('installedpackages/service', []);

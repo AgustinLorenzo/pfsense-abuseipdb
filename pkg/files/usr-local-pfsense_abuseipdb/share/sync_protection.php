@@ -8,7 +8,11 @@
  */
 require_once("/etc/inc/config.inc");
 global $config;
-$config = parse_config(true);
+if (function_exists('parse_config')) {
+    $config = parse_config(true);
+} else {
+    config_read_file(true, false);
+}
 
 $enabled = (($argv[1] ?? '') === 'on');
 $alias_name = 'abuseipdb_block';
