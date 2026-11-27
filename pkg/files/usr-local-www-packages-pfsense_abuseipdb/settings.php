@@ -37,7 +37,10 @@ $fields = array(
     'suricata_whitelists' => array('Whitelist pf tables', 'text', 'Comma-separated pf table names used to whitelist source IPs.', 'general'),
     /* Protection */
     'protection' => array('DDoS protection', 'select', 'Burst-detect attackers and block them via a pf table + floating block rule. Off by default.', 'protection'),
-    'detection_source' => array('Detection source', 'source', 'pf = firewall block events (works without Suricata). suricata = alert stream (requires Suricata).', 'protection'),
+    'protection_mode' => array('Protection mode', 'protection_mode', 'Burst uses blocked packets or Suricata alerts. IoC requires an AbuseIPDB API token and checks public IPv4 sources from all logged inbound IPv4 events, whether passed or blocked.', 'protection'),
+    'ioc_confidence_threshold' => array('IoC confidence threshold', 'number', 'In IoC mode, block an IP when its AbuseIPDB confidence score is at least this value (1-100).', 'protection'),
+    'ioc_cache_hours' => array('IoC cache (hours)', 'number', 'Cache AbuseIPDB check results for this many hours to limit API requests.', 'protection'),
+    'detection_source' => array('Burst detection source', 'source', 'Used only in Burst mode: pf = blocked firewall events (no Suricata required); suricata = alert stream.', 'protection'),
     'protection_threshold' => array('Burst threshold', 'number', 'Blocked packets (or alerts) per source IP within the window before a ban.', 'protection'),
     'protection_window' => array('Burst window (seconds)', 'number', 'Length of the sliding detection window.', 'protection'),
     'ban_time' => array('Ban time (seconds)', 'number', 'How long an offender stays in the block table (pf expiry).', 'protection'),
@@ -136,6 +139,9 @@ function pfsense_abuseipdb_gen_ini($v) {
         "report_cooldown={$v['report_cooldown']}\n" .
         "notifications={$v['notifications']}\n" .
         "protection={$v['protection']}\n" .
+        "protection_mode={$v['protection_mode']}\n" .
+        "ioc_confidence_threshold={$v['ioc_confidence_threshold']}\n" .
+        "ioc_cache_hours={$v['ioc_cache_hours']}\n" .
         "detection_source={$v['detection_source']}\n" .
         "protection_threshold={$v['protection_threshold']}\n" .
         "protection_window={$v['protection_window']}\n" .
@@ -197,6 +203,9 @@ if ($vals['report_cooldown'] === '') {
 foreach (array(
     'send_abuseipdb_report' => 'yes',
     'protection' => 'no',
+    'protection_mode' => 'burst',
+    'ioc_confidence_threshold' => '75',
+    'ioc_cache_hours' => '24',
     'detection_source' => 'pf',
     'protection_threshold' => '50',
     'protection_window' => '60',
@@ -224,8 +233,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         if ($f[1] == 'select' && !in_array($val, array('yes', 'no'))) {
             $val = 'no';
         }
+        if ($f[1] == 'protection_mode' && !in_array($val, array('burst', 'ioc'))) {
+            $input_errors[] = sprintf(gettext('%s has an invalid value.'), $f[0]);
+            $val = 'burst';
+        }
         if ($f[1] == 'number' && $val !== '' && !ctype_digit($val)) {
             $input_errors[] = sprintf(gettext('%s must be a number.'), $f[0]);
+        }
+        if ($key === 'ioc_confidence_threshold' && $val !== '' && ((int)$val < 1 || (int)$val > 100)) {
+            $input_errors[] = gettext('IoC confidence threshold must be between 1 and 100.');
+        }
+        if ($key === 'ioc_cache_hours' && $val !== '' && (int)$val < 1) {
+            $input_errors[] = gettext('IoC cache must be at least 1 hour.');
         }
         $new[$key] = $val;
     }
@@ -332,6 +351,11 @@ if (!empty($input_errors)) {
 										<select class="form-control" name="<?= htmlspecialchars($key) ?>">
 											<option value="yes" <?= ($vals[$key] == 'yes') ? 'selected' : '' ?>><?= gettext('yes') ?></option>
 											<option value="no" <?= ($vals[$key] != 'yes') ? 'selected' : '' ?>><?= gettext('no') ?></option>
+										</select>
+<?php elseif ($f[1] == 'protection_mode'): ?>
+										<select class="form-control" name="<?= htmlspecialchars($key) ?>">
+											<option value="burst" <?= ($vals[$key] != 'ioc') ? 'selected' : '' ?>><?= gettext('Burst detection') ?></option>
+											<option value="ioc" <?= ($vals[$key] == 'ioc') ? 'selected' : '' ?>><?= gettext('AbuseIPDB reputation IoC') ?></option>
 										</select>
 <?php elseif ($f[1] == 'source'): ?>
 										<select class="form-control" name="<?= htmlspecialchars($key) ?>">

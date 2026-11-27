@@ -38,9 +38,12 @@ PFSENSE_URL=$(config_grep pfsense_url)
 block_log_file=$(config_grep block_log_file)
 wan=$(config_grep wan)
 protection=$(config_grep protection)
+protection_mode=$(config_grep protection_mode)
 detection_source=$(config_grep detection_source)
 protection_threshold=$(config_grep protection_threshold)
 protection_window=$(config_grep protection_window)
+ioc_confidence_threshold=$(config_grep ioc_confidence_threshold)
+ioc_cache_hours=$(config_grep ioc_cache_hours)
 ban_time=$(config_grep ban_time)
 max_table_entries=$(config_grep max_table_entries)
 protection_report=$(config_grep protection_report)
@@ -52,8 +55,11 @@ if [ "${protection}" != "yes" ]; then
 fi
 
 detection_source=${detection_source:-pf}
+protection_mode=${protection_mode:-burst}
 protection_threshold=${protection_threshold:-50}
 protection_window=${protection_window:-60}
+ioc_confidence_threshold=${ioc_confidence_threshold:-75}
+ioc_cache_hours=${ioc_cache_hours:-24}
 ban_time=${ban_time:-86400}
 max_table_entries=${max_table_entries:-2000}
 protection_report=${protection_report:-yes}
@@ -74,6 +80,34 @@ log_operation() {
 }
 
 state_file="/var/db/pfsense_abuseipdb_blocks.list"
+ioc_cache_file="/var/db/pfsense_abuseipdb_ioc.cache"
+declare -A ioc_checked_at ioc_scores ioc_processed
+
+load_ioc_cache() {
+  [ -f "${ioc_cache_file}" ] || return 0
+  while read -r ip checked score; do
+    [ -n "${ip}" ] && [ -n "${checked}" ] && [ -n "${score}" ] || continue
+    ioc_checked_at[${ip}]=${checked}
+    ioc_scores[${ip}]=${score}
+  done < "${ioc_cache_file}"
+}
+
+save_ioc_cache() {
+  local now ip checked score ttl
+  now=$(date +%s)
+  : > "${ioc_cache_file}.new"
+  for ip in "${!ioc_scores[@]}"; do
+    checked=${ioc_checked_at[${ip}]:-0}
+    score=${ioc_scores[${ip}]:-ERR}
+    ttl=$((ioc_cache_hours * 3600))
+    [ "${score}" != "ERR" ] || ttl=300
+    if [ $((now - checked)) -lt "${ttl}" ]; then
+      printf '%s %s %s\n' "${ip}" "${checked}" "${score}" >> "${ioc_cache_file}.new"
+    fi
+  done
+  chmod 600 "${ioc_cache_file}.new"
+  mv "${ioc_cache_file}.new" "${ioc_cache_file}"
+}
 
 table_count() {
   pfctl -t abuseipdb_block -T show 2>/dev/null | grep -c . || true
@@ -95,26 +129,38 @@ prune_expired() {
 }
 
 table_add() {
-  local ip=$1
+  local ip=$1 reason=$2
   local count
   count=$(table_count)
   if [ "${count}" -ge "${max_table_entries}" ]; then
     log_operation "Block table is full (${count}/${max_table_entries}) - refusing to add ${ip}"
     return 1
   fi
-  pfctl -t abuseipdb_block -T add "${ip}" >/dev/null 2>&1 || true
+  if ! pfctl -t abuseipdb_block -T add "${ip}" >/dev/null 2>&1; then
+    log_operation "Failed to add ${ip} to abuseipdb_block"
+    return 1
+  fi
   echo "${ip} $(( $(date +%s) + ban_time ))" >> "${state_file}"
-  log_operation "PROTECTED: banned ${ip} for ${ban_time}s (burst >= ${protection_threshold} in ${protection_window}s)"
+  log_operation "PROTECTED: banned ${ip} for ${ban_time}s (${reason})"
 }
 
 is_private() {
   local ip=$1
+  [[ "${ip}" =~ ^0\. ]] && return 0
   [[ "${ip}" =~ ^10\. ]] && return 0
   [[ "${ip}" =~ ^192\.168\. ]] && return 0
+  [[ "${ip}" =~ ^192\.0\.0\. ]] && return 0
+  [[ "${ip}" =~ ^192\.0\.2\. ]] && return 0
+  [[ "${ip}" =~ ^192\.88\.99\. ]] && return 0
   [[ "${ip}" =~ ^127\. ]] && return 0
   [[ "${ip}" =~ ^169\.254\. ]] && return 0
   [[ "${ip}" =~ ^172\.(1[6-9]|2[0-9]|3[01])\. ]] && return 0
   [[ "${ip}" =~ ^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\. ]] && return 0
+  [[ "${ip}" =~ ^198\.(18|19)\. ]] && return 0
+  [[ "${ip}" =~ ^198\.51\.100\. ]] && return 0
+  [[ "${ip}" =~ ^203\.0\.113\. ]] && return 0
+  [[ "${ip}" =~ ^(22[4-9]|23[0-9])\. ]] && return 0
+  [[ "${ip}" =~ ^(24[0-9]|25[0-5])\. ]] && return 0
   return 1
 }
 
@@ -127,6 +173,74 @@ is_whitelisted() {
     fi
   done
   return 1
+}
+
+ioc_check_ip() {
+  local ip=$1 now score response detail age reason
+  now=$(date +%s)
+  [ -n "${ip}" ] || return 0
+  if is_private "${ip}"; then
+    return 0
+  fi
+  if [ -n "${wan_ip}" ] && [ "${ip}" == "${wan_ip}" ]; then
+    return 0
+  fi
+  if [ -n "${ioc_processed[${ip}]:-}" ]; then
+    return 0
+  fi
+  if is_whitelisted "${ip}"; then
+    ioc_processed[${ip}]=1
+    log_operation "IoC: skipped whitelisted IP ${ip}"
+    return 0
+  fi
+  if [ -n "${blocked_until[${ip}]:-}" ] && [ "${now}" -lt "${blocked_until[${ip}]}" ]; then
+    return 0
+  fi
+  if [ -n "${ioc_checked_at[${ip}]:-}" ]; then
+    age=$((now - ioc_checked_at[${ip}]))
+    if [ "${ioc_scores[${ip}]:-ERR}" == "ERR" ]; then
+      [ "${age}" -lt 300 ] && return 0
+    elif [ "${age}" -lt $((ioc_cache_hours * 3600)) ]; then
+      score=${ioc_scores[${ip}]}
+      log_operation "IoC: cached AbuseIPDB confidence score ${score} for ${ip}"
+      if [ "${score}" -ge "${ioc_confidence_threshold}" ]; then
+        reason="AbuseIPDB IoC confidence ${score} >= ${ioc_confidence_threshold}"
+        if table_add "${ip}" "${reason}"; then
+          blocked_until[${ip}]=$((now + ban_time))
+          pfctl -k "${ip}" >/dev/null 2>&1 || true
+        fi
+      fi
+      return 0
+    fi
+  fi
+  if [ -z "${abuseipdb_token}" ]; then
+    log_operation "IoC: cannot check ${ip}; AbuseIPDB API token is missing"
+    return 0
+  fi
+  response=$(curl -sS --max-time 15 -G https://api.abuseipdb.com/api/v2/check \
+      --data-urlencode "ipAddress=${ip}" \
+      -d maxAgeInDays=90 \
+      -H "Key: ${abuseipdb_token}" \
+      -H "Accept: application/json") || true
+  score=$(jq -r '.data.abuseConfidenceScore // empty' <<< "${response}" 2>/dev/null) || true
+  ioc_checked_at[${ip}]=${now}
+  if [[ ! "${score}" =~ ^[0-9]{1,3}$ ]] || [ "${score}" -gt 100 ]; then
+    detail=$(jq -r '.errors[0].detail // "invalid or empty response"' <<< "${response}" 2>/dev/null) || true
+    ioc_scores[${ip}]=ERR
+    log_operation "IoC: AbuseIPDB check failed for ${ip}: ${detail}"
+    save_ioc_cache
+    return 0
+  fi
+  ioc_scores[${ip}]=${score}
+  save_ioc_cache
+  log_operation "IoC: AbuseIPDB confidence score ${score} for ${ip}"
+  if [ "${score}" -ge "${ioc_confidence_threshold}" ]; then
+    reason="AbuseIPDB IoC confidence ${score} >= ${ioc_confidence_threshold}"
+    if table_add "${ip}" "${reason}"; then
+      blocked_until[${ip}]=$((now + ban_time))
+      pfctl -k "${ip}" >/dev/null 2>&1 || true
+    fi
+  fi
 }
 
 report_banned() {
@@ -202,7 +316,7 @@ count_hit() {
       hits[${ip}]="0|${now_epoch}"
       return 0
     fi
-    if table_add "${ip}"; then
+    if table_add "${ip}" "burst >= ${protection_threshold} in ${protection_window}s"; then
       blocked_until[${ip}]=$((now_epoch + ban_time))
       report_banned "${ip}" "${count}"
     fi
@@ -219,6 +333,7 @@ if [ -f "${state_file}" ]; then
     [ -n "${ip}" ] || continue
     if [ "${expiry}" -gt "${now_epoch}" ]; then
       pfctl -t abuseipdb_block -T add "${ip}" >/dev/null 2>&1 || true
+      blocked_until[${ip}]=${expiry}
       echo "${ip} ${expiry}" >> "${state_file}.new"
     fi
   done < "${state_file}"
@@ -227,7 +342,18 @@ fi
 
 IFS="," read -ra suricata_whitelists <<< "$(config_grep suricata_whitelists)"
 
-if [ "${detection_source}" == "suricata" ]; then
+if [ "${protection_mode}" == "ioc" ]; then
+  load_ioc_cache
+  log_operation "Protection engine started (mode: AbuseIPDB IoC, confidence >= ${ioc_confidence_threshold}, cache ${ioc_cache_hours}h)"
+  tail -n0 -F /var/log/filter.log 2>/dev/null | while read -r line; do
+    [[ "${line}" == *filterlog* ]] || continue
+    data=${line#*filterlog*: }
+    IFS="," read -r _f1 _f2 _f3 _f4 _f5 _f6 action direction ipver _f10 _f11 _f12 _f13 _f14 _f15 _f16 _f17 _f18 src_ip _rest <<< "${data}"
+    [ "${direction}" == "in" ] || continue
+    [ "${ipver}" == "4" ] || continue
+    ioc_check_ip "${src_ip}"
+  done
+elif [ "${detection_source}" == "suricata" ]; then
   ALERTS_FILE=$(config_grep alerts_file)
   log_operation "Protection engine started (source: suricata, ${protection_threshold} alerts/${protection_window}s, ban ${ban_time}s)"
   tail -n0 -F "${ALERTS_FILE}" 2>/dev/null | while read -r line; do
