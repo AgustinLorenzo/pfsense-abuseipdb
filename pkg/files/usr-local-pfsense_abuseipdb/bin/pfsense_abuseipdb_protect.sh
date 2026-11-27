@@ -405,22 +405,61 @@ fi
 
 IFS="," read -ra suricata_whitelists <<< "$(config_grep suricata_whitelists)"
 
-if [ "${protection_mode}" == "ioc" ]; then
+process_ioc_event() {
+  local line=$1 data direction ipver protocol src_ip dst_ip src_port dst_port
+  [[ "${line}" == *filterlog* ]] || return 0
+  data=${line#*filterlog*: }
+  IFS="," read -r _f1 _f2 _f3 _f4 _f5 _f6 _action direction ipver _f10 _f11 _f12 _f13 _f14 _f15 _proto_id protocol _f18 src_ip dst_ip src_port dst_port _rest <<< "${data}"
+  [ "${direction}" == "in" ] && [ "${ipver}" == "4" ] || return 0
+  case "${protocol}" in
+    tcp|udp) ;;
+    *) return 0 ;;
+  esac
+  ioc_port_allowed "${dst_port}" || return 0
+  ioc_check_ip "${src_ip}" || true
+  return 0
+}
+
+start_ioc_engine() {
   load_ioc_quota
   load_ioc_cache
   log_operation "Protection engine started (mode: AbuseIPDB IoC, ports ${ioc_ports}, confidence >= ${ioc_confidence_threshold}, cache ${ioc_cache_hours}h, daily check limit ${ioc_daily_check_limit}, already used ${ioc_quota_count})"
+}
+
+if [ "${protection_mode}" == "ioc" ]; then
+  start_ioc_engine
+  tail -n0 -F /var/log/filter.log 2>/dev/null | while read -r line; do
+    process_ioc_event "${line}"
+  done
+elif [ "${protection_mode}" == "both" ] && [ "${detection_source}" == "pf" ]; then
+  start_ioc_engine
+  log_operation "Protection engine started (combined mode: pf burst, ${protection_threshold} blocks/${protection_window}s, plus IoC ports ${ioc_ports})"
+  last_prune=$(date +%s)
   tail -n0 -F /var/log/filter.log 2>/dev/null | while read -r line; do
     [[ "${line}" == *filterlog* ]] || continue
+    now_epoch=$(date +%s)
+    if [ $((now_epoch - last_prune)) -ge 60 ]; then
+      last_prune=${now_epoch}
+      prune_expired "${now_epoch}"
+    fi
     data=${line#*filterlog*: }
-    IFS="," read -r _f1 _f2 _f3 _f4 _f5 _f6 _action direction ipver _f10 _f11 _f12 _f13 _f14 _f15 proto_id protocol _f18 src_ip dst_ip src_port dst_port _rest <<< "${data}"
-    [ "${direction}" == "in" ] || continue
-    [ "${ipver}" == "4" ] || continue
-    case "${protocol}" in
-      tcp|udp) ;;
-      *) continue ;;
-    esac
-    ioc_port_allowed "${dst_port}" || continue
-    ioc_check_ip "${src_ip}"
+    IFS="," read -r _f1 _f2 _f3 _f4 _f5 _f6 action direction ipver _f10 _f11 _f12 _f13 _f14 _f15 _f16 _f17 _f18 src_ip _rest <<< "${data}"
+    if [ "${action}" == "block" ] && [ "${direction}" == "in" ] && [ "${ipver}" == "4" ]; then
+      count_hit "${src_ip}"
+    fi
+    process_ioc_event "${line}"
+  done
+elif [ "${protection_mode}" == "both" ] && [ "${detection_source}" == "suricata" ]; then
+  start_ioc_engine
+  ALERTS_FILE=$(config_grep alerts_file)
+  log_operation "Protection engine started (combined mode: IoC ports ${ioc_ports}, plus Suricata burst ${protection_threshold} alerts/${protection_window}s)"
+  tail -q -n0 -F /var/log/filter.log "${ALERTS_FILE}" 2>/dev/null | while read -r line; do
+    if [[ "${line}" == *filterlog* ]]; then
+      process_ioc_event "${line}"
+    else
+      src_ip=$(jq -r '.src_ip // empty' <<< "${line}" 2>/dev/null) || true
+      [ -n "${src_ip}" ] && count_hit "${src_ip}"
+    fi
   done
 elif [ "${detection_source}" == "suricata" ]; then
   ALERTS_FILE=$(config_grep alerts_file)

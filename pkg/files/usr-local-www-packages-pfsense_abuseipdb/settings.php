@@ -37,12 +37,12 @@ $fields = array(
     'suricata_whitelists' => array('Whitelist pf tables', 'text', 'Comma-separated pf table names used to whitelist source IPs.', 'general'),
     /* Protection */
     'protection' => array('DDoS protection', 'select', 'Burst-detect attackers and block them via a pf table + floating block rule. Off by default.', 'protection'),
-    'protection_mode' => array('Protection mode', 'protection_mode', 'Burst uses blocked packets or Suricata alerts. IoC requires an AbuseIPDB API token and checks public IPv4 sources from all logged inbound IPv4 events, whether passed or blocked.', 'protection'),
+    'protection_mode' => array('Protection mode', 'protection_mode', 'Burst detects blocked packets or Suricata alerts. IoC checks public IPv4 sources on selected logged inbound ports. Combined mode runs both.', 'protection'),
     'ioc_confidence_threshold' => array('IoC confidence threshold', 'number', 'In IoC mode, block an IP when its AbuseIPDB confidence score is at least this value (1-100).', 'protection'),
     'ioc_cache_hours' => array('IoC cache (hours)', 'number', 'Cache AbuseIPDB check results for this many hours to limit API requests.', 'protection'),
     'ioc_daily_check_limit' => array('IoC daily API check limit', 'number', 'Maximum AbuseIPDB check attempts per UTC day. Cached results do not count; 500 by default.', 'protection'),
     'ioc_ports' => array('IoC destination ports', 'text', 'Comma-separated TCP/UDP destination ports to check, or any for all ports. Add or remove ports as needed; default: 25,80,443,465,587.', 'protection'),
-    'detection_source' => array('Burst detection source', 'source', 'Used only in Burst mode: pf = blocked firewall events (no Suricata required); suricata = alert stream.', 'protection'),
+    'detection_source' => array('Burst detection source', 'source', 'Used in Burst-only and combined modes: pf = blocked firewall events (no Suricata required); suricata = alert stream.', 'protection'),
     'protection_threshold' => array('Burst threshold', 'number', 'Blocked packets (or alerts) per source IP within the window before a ban.', 'protection'),
     'protection_window' => array('Burst window (seconds)', 'number', 'Length of the sliding detection window.', 'protection'),
     'ban_time' => array('Ban time (seconds)', 'number', 'How long an offender stays in the block table (pf expiry).', 'protection'),
@@ -239,7 +239,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         if ($f[1] == 'select' && !in_array($val, array('yes', 'no'))) {
             $val = 'no';
         }
-        if ($f[1] == 'protection_mode' && !in_array($val, array('burst', 'ioc'))) {
+        if ($f[1] == 'protection_mode' && !in_array($val, array('burst', 'ioc', 'both'))) {
             $input_errors[] = sprintf(gettext('%s has an invalid value.'), $f[0]);
             $val = 'burst';
         }
@@ -382,8 +382,9 @@ if (!empty($input_errors)) {
 										</select>
 <?php elseif ($f[1] == 'protection_mode'): ?>
 										<select class="form-control" name="<?= htmlspecialchars($key) ?>">
-											<option value="burst" <?= ($vals[$key] != 'ioc') ? 'selected' : '' ?>><?= gettext('Burst detection') ?></option>
+											<option value="burst" <?= ($vals[$key] == 'burst') ? 'selected' : '' ?>><?= gettext('Burst detection') ?></option>
 											<option value="ioc" <?= ($vals[$key] == 'ioc') ? 'selected' : '' ?>><?= gettext('AbuseIPDB reputation IoC') ?></option>
+											<option value="both" <?= ($vals[$key] == 'both') ? 'selected' : '' ?>><?= gettext('IoC + Burst detection') ?></option>
 										</select>
 <?php elseif ($f[1] == 'source'): ?>
 										<select class="form-control" name="<?= htmlspecialchars($key) ?>">

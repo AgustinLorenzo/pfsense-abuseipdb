@@ -99,8 +99,10 @@ The optional **IoC reputation** protection mode checks public IPv4 sources
 from logged inbound IPv4 events (`pass` and `block`) against AbuseIPDB, limited
 to the configured destination ports. Sources at or above
 `ioc_confidence_threshold` are added to the same block table. Results are
-cached for `ioc_cache_hours` to limit API requests, and
-checks are capped at `ioc_daily_check_limit` attempts per UTC day (500 by
+cached for `ioc_cache_hours` to limit API requests. Select **IoC + Burst
+detection** to run these checks alongside the existing burst detector. Burst
+continues to use its selected source (`pf` blocks or Suricata alerts). Checks
+are capped at `ioc_daily_check_limit` attempts per UTC day (500 by
 default). The daily counter persists across service restarts and resets at
 UTC midnight; cached results do not consume the quota. This mode can only inspect
 the TCP/UDP destination ports listed in `ioc_ports` (default `25,80,443,465,587`).
