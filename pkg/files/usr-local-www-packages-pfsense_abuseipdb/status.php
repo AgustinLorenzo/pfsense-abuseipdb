@@ -28,6 +28,8 @@ $running = is_service_running('pfsense_abuseipdb');
 /* DDoS protection: blocked IPs (only when the toggle is on) */
 $protection = '';
 $detection_source = '';
+$protection_mode = 'burst';
+$ioc_daily_check_limit = 500;
 $pkg_ini = '/usr/local/pfsense_abuseipdb/etc/pfsense_abuseipdb.ini';
 if (file_exists($pkg_ini)) {
     foreach (file($pkg_ini, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) {
@@ -35,9 +37,25 @@ if (file_exists($pkg_ini)) {
             $protection = trim($m[1]);
         } elseif (preg_match('/^detection_source=(.*)$/', $l, $m)) {
             $detection_source = trim($m[1]);
+        } elseif (preg_match('/^protection_mode=(.*)$/', $l, $m)) {
+            $protection_mode = trim($m[1]);
+        } elseif (preg_match('/^ioc_daily_check_limit=(\d+)$/', $l, $m)) {
+            $ioc_daily_check_limit = max(1, (int)$m[1]);
         }
     }
 }
+$ioc_quota_used = 0;
+$ioc_quota_day = gmdate('Y-m-d');
+$ioc_quota_file = '/var/db/pfsense_abuseipdb_ioc_quota';
+if (is_readable($ioc_quota_file)) {
+    $quota_data = @file_get_contents($ioc_quota_file);
+    $quota_line = is_string($quota_data) ? trim($quota_data) : '';
+    if (preg_match('/^(\d{4}-\d{2}-\d{2})\s+(\d+)$/', $quota_line, $m) && $m[1] === $ioc_quota_day) {
+        $ioc_quota_used = (int)$m[2];
+    }
+}
+$ioc_quota_percent = min(100, (int)round(($ioc_quota_used / $ioc_daily_check_limit) * 100));
+$ioc_quota_bar_class = ($ioc_quota_percent >= 90) ? 'progress-bar-danger' : (($ioc_quota_percent >= 75) ? 'progress-bar-warning' : 'progress-bar-success');
 $detection_labels = array(
     'pf' => gettext('pf firewall block events (native)'),
     'suricata' => gettext('Suricata alert stream'),
@@ -224,6 +242,21 @@ $subtabs = array(
 			</div>
 		</div>
 	</div>
+
+<?php if ($protection === 'yes' && in_array($protection_mode, array('ioc', 'both'), true)): ?>
+	<div class="panel panel-default">
+		<div class="panel-heading"><h2 class="panel-title"><?= gettext('AbuseIPDB IoC query quota (UTC today)') ?></h2></div>
+		<div class="panel-body">
+			<p><strong><?= htmlspecialchars((string)$ioc_quota_used) ?> / <?= htmlspecialchars((string)$ioc_daily_check_limit) ?></strong> <?= gettext('check attempts used by this firewall') ?></p>
+			<div class="progress">
+				<div class="progress-bar <?= htmlspecialchars($ioc_quota_bar_class) ?>" role="progressbar" aria-valuenow="<?= htmlspecialchars((string)$ioc_quota_percent) ?>" aria-valuemin="0" aria-valuemax="100" style="width: <?= htmlspecialchars((string)$ioc_quota_percent) ?>%;">
+					<?= htmlspecialchars((string)$ioc_quota_percent) ?>%
+				</div>
+			</div>
+			<p class="text-muted"><?= gettext('The counter is stored persistently and resets at 00:00 UTC. It counts this firewall only; other clients using the same API key are not included.') ?></p>
+		</div>
+	</div>
+<?php endif; ?>
 
 <?php elseif ($view == 'events'): ?>
 

@@ -108,6 +108,8 @@ UTC midnight; cached results do not consume the quota. This mode can only inspec
 the TCP/UDP destination ports listed in `ioc_ports` (default `25,80,443,465,587`).
 Edit this comma-separated list in the settings page to add or remove ports, or
 enter `any` to check every logged TCP/UDP destination port.
+The Status overview shows this firewall's daily IoC check usage and configured
+limit when IoC mode is active.
 It can only inspect packets logged by pfSense, so enable logging on the inbound
 rules whose traffic you want it to inspect. IoC mode uses the AbuseIPDB check
 API; it does not submit reports for these reputation matches.
