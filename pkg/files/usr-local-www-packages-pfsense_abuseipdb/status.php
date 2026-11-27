@@ -164,6 +164,49 @@ if (file_exists($block_log)) {
 		text-decoration: none;
 		color: inherit;
 	}
+	.abuseipdb-stat-card {
+		display: block;
+		min-height: 78px;
+		padding: 13px 8px;
+		border: 1px solid rgba(127, 127, 127, 0.35);
+		border-radius: 4px;
+		text-align: center;
+	}
+	a.abuseipdb-card:hover .abuseipdb-stat-card {
+		border-color: currentColor;
+	}
+	.abuseipdb-stat-card h3 {
+		margin: 0 0 6px;
+		font-size: 24px;
+		font-weight: 600;
+		line-height: 1.2;
+	}
+	.abuseipdb-stat-card span {
+		display: block;
+		font-size: 13px;
+		line-height: 1.3;
+	}
+	.abuseipdb-quota-body {
+		padding: 15px;
+	}
+	.abuseipdb-quota-value {
+		font-size: 26px;
+		font-weight: 700;
+		line-height: 1.2;
+	}
+	.abuseipdb-quota-value small {
+		font-size: 15px;
+		font-weight: 400;
+		opacity: 0.7;
+	}
+	.abuseipdb-quota-caption,
+	.abuseipdb-quota-note {
+		margin: 4px 0 0;
+	}
+	.abuseipdb-quota-progress {
+		height: 18px;
+		margin: 5px 0 8px;
+	}
 </style>
 <?php
 
@@ -199,43 +242,35 @@ $subtabs = array(
 		<div class="panel-heading"><h2 class="panel-title"><?= gettext('Activity today') ?></h2></div>
 		<div class="panel-body">
 			<div class="row">
-				<div class="col-md-3">
+				<div class="col-xs-6 col-md-3">
 					<a class="abuseipdb-card" href="status.php?view=events&filter=reports">
-						<div class="panel panel-default">
-							<div class="panel-body text-center">
-								<h3><?= htmlspecialchars($stats['reported']) ?></h3>
-								<span><?= gettext('AbuseIPDB reports filed') ?></span>
-							</div>
+						<div class="abuseipdb-stat-card">
+							<h3><?= htmlspecialchars($stats['reported']) ?></h3>
+							<span><?= gettext('AbuseIPDB reports filed') ?></span>
 						</div>
 					</a>
 				</div>
-				<div class="col-md-3">
+				<div class="col-xs-6 col-md-3">
 					<a class="abuseipdb-card" href="status.php?view=events&filter=xarf">
-						<div class="panel panel-default">
-							<div class="panel-body text-center">
-								<h3><?= htmlspecialchars($stats['xarf_ok']) ?></h3>
-								<span><?= gettext('X-ARF reports accepted') ?></span>
-							</div>
+						<div class="abuseipdb-stat-card">
+							<h3><?= htmlspecialchars($stats['xarf_ok']) ?></h3>
+							<span><?= gettext('X-ARF reports accepted') ?></span>
 						</div>
 					</a>
 				</div>
-				<div class="col-md-3">
+				<div class="col-xs-6 col-md-3">
 					<a class="abuseipdb-card" href="status.php?view=events&filter=errors">
-						<div class="panel panel-default">
-							<div class="panel-body text-center">
-								<h3><?= htmlspecialchars($stats['errors']) ?></h3>
-								<span><?= gettext('Errors today') ?></span>
-							</div>
+						<div class="abuseipdb-stat-card">
+							<h3><?= htmlspecialchars($stats['errors']) ?></h3>
+							<span><?= gettext('Errors today') ?></span>
 						</div>
 					</a>
 				</div>
-				<div class="col-md-3">
+				<div class="col-xs-6 col-md-3">
 					<a class="abuseipdb-card" href="status.php?view=blocked">
-						<div class="panel panel-default">
-							<div class="panel-body text-center">
-								<h3><?= htmlspecialchars(count($blocked)) ?></h3>
-								<span><?= gettext('IPs banned (DDoS protection)') ?></span>
-							</div>
+						<div class="abuseipdb-stat-card">
+							<h3><?= htmlspecialchars(count($blocked)) ?></h3>
+							<span><?= gettext('IPs banned (DDoS protection)') ?></span>
 						</div>
 					</a>
 				</div>
@@ -246,14 +281,25 @@ $subtabs = array(
 <?php if ($protection === 'yes' && in_array($protection_mode, array('ioc', 'both'), true)): ?>
 	<div class="panel panel-default">
 		<div class="panel-heading"><h2 class="panel-title"><?= gettext('AbuseIPDB IoC query quota (UTC today)') ?></h2></div>
-		<div class="panel-body">
-			<p><strong><?= htmlspecialchars((string)$ioc_quota_used) ?> / <?= htmlspecialchars((string)$ioc_daily_check_limit) ?></strong> <?= gettext('check attempts used by this firewall') ?></p>
-			<div class="progress">
-				<div class="progress-bar <?= htmlspecialchars($ioc_quota_bar_class) ?>" role="progressbar" aria-valuenow="<?= htmlspecialchars((string)$ioc_quota_percent) ?>" aria-valuemin="0" aria-valuemax="100" style="width: <?= htmlspecialchars((string)$ioc_quota_percent) ?>%;">
-					<?= htmlspecialchars((string)$ioc_quota_percent) ?>%
+		<div class="panel-body abuseipdb-quota-body">
+			<div class="row">
+				<div class="col-sm-3">
+					<div class="abuseipdb-quota-value">
+						<?= htmlspecialchars((string)$ioc_quota_used) ?> <small>/ <?= htmlspecialchars((string)$ioc_daily_check_limit) ?></small>
+					</div>
+					<p class="text-muted abuseipdb-quota-caption"><?= gettext('check attempts used') ?></p>
+				</div>
+				<div class="col-sm-9">
+					<div class="clearfix">
+						<span class="text-muted"><?= gettext('Daily API check limit') ?></span>
+						<strong class="pull-right"><?= htmlspecialchars((string)$ioc_quota_percent) ?>%</strong>
+					</div>
+					<div class="progress abuseipdb-quota-progress">
+						<div class="progress-bar <?= htmlspecialchars($ioc_quota_bar_class) ?>" role="progressbar" aria-valuenow="<?= htmlspecialchars((string)$ioc_quota_percent) ?>" aria-valuemin="0" aria-valuemax="100" style="width: <?= htmlspecialchars((string)$ioc_quota_percent) ?>%;"></div>
+					</div>
+					<p class="text-muted abuseipdb-quota-note"><?= gettext('Resets at 00:00 UTC. This counter includes this firewall only, not other clients using the same API key.') ?></p>
 				</div>
 			</div>
-			<p class="text-muted"><?= gettext('The counter is stored persistently and resets at 00:00 UTC. It counts this firewall only; other clients using the same API key are not included.') ?></p>
 		</div>
 	</div>
 <?php endif; ?>
