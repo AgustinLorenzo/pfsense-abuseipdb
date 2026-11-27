@@ -43,6 +43,8 @@ protection_threshold=$(config_grep protection_threshold)
 protection_window=$(config_grep protection_window)
 ban_time=$(config_grep ban_time)
 max_table_entries=$(config_grep max_table_entries)
+protection_report=$(config_grep protection_report)
+send_abuseipdb_report=$(config_grep send_abuseipdb_report)
 
 if [ "${protection}" != "yes" ]; then
   echo "Protection is disabled in the ini. Exiting."
@@ -55,6 +57,7 @@ protection_window=${protection_window:-60}
 ban_time=${ban_time:-86400}
 max_table_entries=${max_table_entries:-2000}
 protection_report=${protection_report:-yes}
+send_abuseipdb_report=${send_abuseipdb_report:-yes}
 protection_report_category=${protection_report_category:-14}
 abuseipdb_token=$(config_secret abuseipdb_token abuseipdb_token_file)
 reports_log="/var/log/abuseipdb_reports.log"
@@ -130,6 +133,7 @@ report_banned() {
   # Report the banned IP to AbuseIPDB (per-IP cooldown 15 minutes to respect
   # the API limit). Recorded in the reports log for the web UI.
   local ip=$1 blocks=$2
+  [ "${send_abuseipdb_report}" == "yes" ] || return 0
   [ "${protection_report}" == "yes" ] || return 0
   [ -n "${abuseipdb_token}" ] || return 0
   local now_epoch last

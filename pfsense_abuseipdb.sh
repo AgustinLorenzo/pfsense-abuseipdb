@@ -47,6 +47,8 @@ GMAIL_APP_PASS=$(config_secret gmail_app_password gmail_app_password_file)
 ALERTS_FILE=$(config_grep alerts_file)
 block_log_file=$(config_grep block_log_file)
 wan=$(config_grep wan)
+send_abuseipdb_report=$(config_grep send_abuseipdb_report)
+send_abuseipdb_report=${send_abuseipdb_report:-yes}
 
 # AbuseIPDB
 # shellcheck disable=SC2034
@@ -683,7 +685,9 @@ Abuse email     : ${whois_contact_email}
         # fresh evidence and keeps X-ARF payloads sane)
         # Full-file evidence grep (X-ARF payload); reports are rare after the
         # cooldown, so the scan cost is acceptable
-        if [ "${detection_source}" == "pf" ]; then
+        if [ "${send_abuseipdb_report}" != "yes" ]; then
+          echo "AbuseIPDB report submission is disabled."
+        elif [ "${detection_source}" == "pf" ]; then
           # pf mode already prepared comment/counts/logs at the loop top
           :
         else
@@ -739,7 +743,9 @@ Abuse email     : ${whois_contact_email}
 
         # if ! [ "$reporterId" = $abuseipdb_user_id ]
         # then
-        log_operation "Reporting IP: ${ip} with comment: ${comment}"
+        if [ "${send_abuseipdb_report}" == "yes" ]; then
+          log_operation "Reporting IP: ${ip} with comment: ${comment}"
+        fi
 
         # Include the most recent alert line before the credit, keeping the
         # AbuseIPDB 1024-char limit
@@ -777,13 +783,17 @@ Abuse email     : ${whois_contact_email}
         done
 
         # Send report
-        ABUSEIPDB_RESPONSE=$(curl -s https://api.abuseipdb.com/api/v2/report \
-            --data-urlencode "ip=${ip}" \
-            -d categories="${abipdb_category}" \
-            --data-urlencode "comment=${comment}" \
-            --data-urlencode "${abuseipdb_report_time}" \
-            -H "Key: ${ABUSEIPDB_TOKEN}" \
-          -H "Accept: application/json")
+        if [ "${send_abuseipdb_report}" == "yes" ]; then
+          ABUSEIPDB_RESPONSE=$(curl -s https://api.abuseipdb.com/api/v2/report \
+              --data-urlencode "ip=${ip}" \
+              -d categories="${abipdb_category}" \
+              --data-urlencode "comment=${comment}" \
+              --data-urlencode "${abuseipdb_report_time}" \
+              -H "Key: ${ABUSEIPDB_TOKEN}" \
+            -H "Accept: application/json")
+        else
+          ABUSEIPDB_RESPONSE='{}'
+        fi
 
         errors=$(echo "${ABUSEIPDB_RESPONSE}" | grep "errors" || true)
         if [ -n "$errors" ]; then
@@ -806,14 +816,18 @@ Abuse email     : ${whois_contact_email}
           continue
         else
           # Parse and log the ABUSEIPDB_RESPONSE
-          ABUSEIPDB_CONFIDENCE_SCORE=$(echo "${ABUSEIPDB_RESPONSE}" | jq -r '.data.abuseConfidenceScore')
-          log_operation "AbuseIPDB Categories: ${abipdb_category}"
-          if [ -n "${ABUSEIPDB_CONFIDENCE_SCORE}" ]; then
-            log_operation "AbuseIPDB Confidence Score: ${ABUSEIPDB_CONFIDENCE_SCORE}"
+          if [ "${send_abuseipdb_report}" == "yes" ]; then
+            ABUSEIPDB_CONFIDENCE_SCORE=$(echo "${ABUSEIPDB_RESPONSE}" | jq -r '.data.abuseConfidenceScore // 0')
+            log_operation "AbuseIPDB Categories: ${abipdb_category}"
+            if [ -n "${ABUSEIPDB_CONFIDENCE_SCORE}" ]; then
+              log_operation "AbuseIPDB Confidence Score: ${ABUSEIPDB_CONFIDENCE_SCORE}"
+            else
+              log_operation "AbuseIPDB Confidence Score: Not Available"
+            fi
+            log_operation "Response: ${ABUSEIPDB_RESPONSE}"
           else
-            log_operation "AbuseIPDB Confidence Score: Not Available"
+            ABUSEIPDB_CONFIDENCE_SCORE=${abuseipdb_confidence_score:-0}
           fi
-          log_operation "Response: ${ABUSEIPDB_RESPONSE}"
           # else
           #   echo "Already Reported..."
           # fi
@@ -850,7 +864,7 @@ Log: ${signature}
 
 Category: ${category}
 
-The IP has been reported to AbuseIPDB.
+AbuseIPDB report status: ${send_abuseipdb_report}.
 
 Comment: ${comment}
 
@@ -887,10 +901,10 @@ ${report_email}" | tee "${email_tmp}" >/dev/null 2>&1
               fi
             fi
           fi
-          if [ $? -eq 0 ]; then
+          if [ "${send_abuseipdb_report}" == "yes" ]; then
             echo "IP ${ip} successfully reported to AbuseIPDB"
           else
-            echo "Failed to report IP ${ip} to AbuseIPDB"
+            echo "AbuseIPDB report submission is disabled."
           fi
           if [ "${send_xarf_report}" = "yes" ]; then
             # Set the URL you want to make the POST request to

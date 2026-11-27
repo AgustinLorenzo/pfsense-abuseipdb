@@ -51,6 +51,7 @@ $fields = array(
     'pfsense_url' => array('pfSense API URL', 'text', '', 'general'),
     'gmail_app_password' => array('Gmail app password', 'secret', 'Reserved for future use.', 'general'),
     /* AbuseIPDB */
+    'send_abuseipdb_report' => array('Send AbuseIPDB reports', 'select', 'Submit reports from the native pf watcher and protection engine.', 'abuseipdb'),
     'abuseipdb_token' => array('AbuseIPDB API token', 'secret', 'Reported comments carry a link back to the project.', 'abuseipdb'),
     'abuseipdb_user_id' => array('AbuseIPDB user id', 'text', 'Your AbuseIPDB account id.', 'abuseipdb'),
     'report_limit' => array('Report limit', 'number', 'Detections in the block log required before an IP is reported.', 'abuseipdb'),
@@ -128,6 +129,7 @@ function pfsense_abuseipdb_gen_ini($v) {
         "alerts_file={$v['alerts_file']}\n" .
         "block_log_file={$v['block_log_file']}\n" .
         "wan={$v['wan']}\n" .
+        "send_abuseipdb_report={$v['send_abuseipdb_report']}\n" .
         "abuseipdb_user_id={$v['abuseipdb_user_id']}\n" .
         "report_limit={$v['report_limit']}\n" .
         "abuseipdb_confidense_score_limit={$v['abuseipdb_confidense_score_limit']}\n" .
@@ -193,6 +195,7 @@ if ($vals['report_cooldown'] === '') {
     $vals['report_cooldown'] = '900';
 }
 foreach (array(
+    'send_abuseipdb_report' => 'yes',
     'protection' => 'no',
     'detection_source' => 'pf',
     'protection_threshold' => '50',
