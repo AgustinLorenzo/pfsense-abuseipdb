@@ -131,6 +131,11 @@ install)
   # The ini now carries secrets: lock it down.
   [ -f "${PKG_BASE}/etc/pfsense_abuseipdb.ini" ] && chmod 600 "${PKG_BASE}/etc/pfsense_abuseipdb.ini"
   register_config
+  if [ -f "${PKG_BASE}/etc/pfsense_abuseipdb.ini" ] && grep -q '^protection=yes$' "${PKG_BASE}/etc/pfsense_abuseipdb.ini"; then
+    /usr/local/bin/php "${PKG_BASE}/share/sync_protection.php" on
+  else
+    /usr/local/bin/php "${PKG_BASE}/share/sync_protection.php" off
+  fi
   # Replace any watcher started from the old manual location, then start
   # the packaged one.
   pkill -f "/root/scripts/pfsense_abuseipdb.sh" 2>/dev/null

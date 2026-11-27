@@ -50,6 +50,8 @@ foreach ($rules as $r) {
     if (($r['descr'] ?? '') === $rule_descr) {
         $rule_found = true;
         if ($enabled) {
+            // Keep an existing managed rule in sync with the package setting.
+            $r['interface'] = 'any';
             $kept[] = $r;
         }
         continue;
@@ -59,7 +61,7 @@ foreach ($rules as $r) {
 if ($enabled && !$rule_found) {
     $kept[] = array(
         'type' => 'block',
-        'interface' => 'wan',
+        'interface' => 'any',
         'ipprotocol' => 'inet',
         'source' => array('address' => $alias_name),
         'destination' => array('any' => ''),
