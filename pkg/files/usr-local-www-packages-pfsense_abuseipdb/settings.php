@@ -41,6 +41,7 @@ $fields = array(
     'ioc_confidence_threshold' => array('IoC confidence threshold', 'number', 'In IoC mode, block an IP when its AbuseIPDB confidence score is at least this value (1-100).', 'protection'),
     'ioc_cache_hours' => array('IoC cache (hours)', 'number', 'Cache AbuseIPDB check results for this many hours to limit API requests.', 'protection'),
     'ioc_daily_check_limit' => array('IoC daily API check limit', 'number', 'Maximum AbuseIPDB check attempts per UTC day. Cached results do not count; 500 by default.', 'protection'),
+    'ioc_ports' => array('IoC destination ports', 'text', 'Comma-separated TCP/UDP destination ports to check, or any for all ports. Add or remove ports as needed; default: 25,80,443,465,587.', 'protection'),
     'detection_source' => array('Burst detection source', 'source', 'Used only in Burst mode: pf = blocked firewall events (no Suricata required); suricata = alert stream.', 'protection'),
     'protection_threshold' => array('Burst threshold', 'number', 'Blocked packets (or alerts) per source IP within the window before a ban.', 'protection'),
     'protection_window' => array('Burst window (seconds)', 'number', 'Length of the sliding detection window.', 'protection'),
@@ -144,6 +145,7 @@ function pfsense_abuseipdb_gen_ini($v) {
         "ioc_confidence_threshold={$v['ioc_confidence_threshold']}\n" .
         "ioc_cache_hours={$v['ioc_cache_hours']}\n" .
         "ioc_daily_check_limit={$v['ioc_daily_check_limit']}\n" .
+        "ioc_ports={$v['ioc_ports']}\n" .
         "detection_source={$v['detection_source']}\n" .
         "protection_threshold={$v['protection_threshold']}\n" .
         "protection_window={$v['protection_window']}\n" .
@@ -209,6 +211,7 @@ foreach (array(
     'ioc_confidence_threshold' => '75',
     'ioc_cache_hours' => '24',
     'ioc_daily_check_limit' => '500',
+    'ioc_ports' => '25,80,443,465,587',
     'detection_source' => 'pf',
     'protection_threshold' => '50',
     'protection_window' => '60',
@@ -251,6 +254,25 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
         if ($key === 'ioc_daily_check_limit' && $val !== '' && (int)$val < 1) {
             $input_errors[] = gettext('IoC daily API check limit must be at least 1.');
+        }
+        if ($key === 'ioc_ports') {
+            if (strtolower($val) === 'any') {
+                $val = 'any';
+            } else {
+                $port_values = preg_split('/[\\s,]+/', $val, -1, PREG_SPLIT_NO_EMPTY);
+                $normalized_ports = array();
+                foreach ($port_values as $port_value) {
+                    if (!ctype_digit($port_value) || (int)$port_value < 1 || (int)$port_value > 65535) {
+                        $input_errors[] = gettext('IoC destination ports must be comma-separated numbers from 1 to 65535, or any.');
+                        break;
+                    }
+                    $normalized_ports[] = (string)(int)$port_value;
+                }
+                if (empty($normalized_ports)) {
+                    $input_errors[] = gettext('Add at least one IoC destination port, or enter any.');
+                }
+                $val = implode(',', array_values(array_unique($normalized_ports)));
+            }
         }
         $new[$key] = $val;
     }

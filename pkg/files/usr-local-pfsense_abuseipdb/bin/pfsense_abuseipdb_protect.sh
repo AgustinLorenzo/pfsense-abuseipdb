@@ -45,6 +45,7 @@ protection_window=$(config_grep protection_window)
 ioc_confidence_threshold=$(config_grep ioc_confidence_threshold)
 ioc_cache_hours=$(config_grep ioc_cache_hours)
 ioc_daily_check_limit=$(config_grep ioc_daily_check_limit)
+ioc_ports=$(config_grep ioc_ports)
 ban_time=$(config_grep ban_time)
 max_table_entries=$(config_grep max_table_entries)
 protection_report=$(config_grep protection_report)
@@ -62,6 +63,7 @@ protection_window=${protection_window:-60}
 ioc_confidence_threshold=${ioc_confidence_threshold:-75}
 ioc_cache_hours=${ioc_cache_hours:-24}
 ioc_daily_check_limit=${ioc_daily_check_limit:-500}
+ioc_ports=${ioc_ports:-25,80,443,465,587}
 ban_time=${ban_time:-86400}
 max_table_entries=${max_table_entries:-2000}
 protection_report=${protection_report:-yes}
@@ -211,6 +213,24 @@ is_whitelisted() {
   IFS="," read -ra whitelists <<< "$(config_grep suricata_whitelists)"
   for table in "${whitelists[@]}"; do
     if pfctl -t "${table}" -T test "${ip}" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+ioc_port_allowed() {
+  local target_port=$1 port port_number target_number
+  [[ "${ioc_ports,,}" == "any" ]] && return 0
+  [[ "${target_port}" =~ ^[0-9]{1,5}$ ]] || return 1
+  target_number=$((10#${target_port}))
+  [ "${target_number}" -ge 1 ] && [ "${target_number}" -le 65535 ] || return 1
+  IFS="," read -ra configured_ioc_ports <<< "${ioc_ports}"
+  for port in "${configured_ioc_ports[@]}"; do
+    port=${port//[[:space:]]/}
+    [[ "${port}" =~ ^[0-9]{1,5}$ ]] || continue
+    port_number=$((10#${port}))
+    if [ "${port_number}" -eq "${target_number}" ]; then
       return 0
     fi
   done
@@ -388,13 +408,18 @@ IFS="," read -ra suricata_whitelists <<< "$(config_grep suricata_whitelists)"
 if [ "${protection_mode}" == "ioc" ]; then
   load_ioc_quota
   load_ioc_cache
-  log_operation "Protection engine started (mode: AbuseIPDB IoC, confidence >= ${ioc_confidence_threshold}, cache ${ioc_cache_hours}h, daily check limit ${ioc_daily_check_limit}, already used ${ioc_quota_count})"
+  log_operation "Protection engine started (mode: AbuseIPDB IoC, ports ${ioc_ports}, confidence >= ${ioc_confidence_threshold}, cache ${ioc_cache_hours}h, daily check limit ${ioc_daily_check_limit}, already used ${ioc_quota_count})"
   tail -n0 -F /var/log/filter.log 2>/dev/null | while read -r line; do
     [[ "${line}" == *filterlog* ]] || continue
     data=${line#*filterlog*: }
-    IFS="," read -r _f1 _f2 _f3 _f4 _f5 _f6 action direction ipver _f10 _f11 _f12 _f13 _f14 _f15 _f16 _f17 _f18 src_ip _rest <<< "${data}"
+    IFS="," read -r _f1 _f2 _f3 _f4 _f5 _f6 _action direction ipver _f10 _f11 _f12 _f13 _f14 _f15 proto_id protocol _f18 src_ip dst_ip src_port dst_port _rest <<< "${data}"
     [ "${direction}" == "in" ] || continue
     [ "${ipver}" == "4" ] || continue
+    case "${protocol}" in
+      tcp|udp) ;;
+      *) continue ;;
+    esac
+    ioc_port_allowed "${dst_port}" || continue
     ioc_check_ip "${src_ip}"
   done
 elif [ "${detection_source}" == "suricata" ]; then
