@@ -40,6 +40,7 @@ $fields = array(
     'protection_mode' => array('Protection mode', 'protection_mode', 'Burst uses blocked packets or Suricata alerts. IoC requires an AbuseIPDB API token and checks public IPv4 sources from all logged inbound IPv4 events, whether passed or blocked.', 'protection'),
     'ioc_confidence_threshold' => array('IoC confidence threshold', 'number', 'In IoC mode, block an IP when its AbuseIPDB confidence score is at least this value (1-100).', 'protection'),
     'ioc_cache_hours' => array('IoC cache (hours)', 'number', 'Cache AbuseIPDB check results for this many hours to limit API requests.', 'protection'),
+    'ioc_daily_check_limit' => array('IoC daily API check limit', 'number', 'Maximum AbuseIPDB check attempts per UTC day. Cached results do not count; 500 by default.', 'protection'),
     'detection_source' => array('Burst detection source', 'source', 'Used only in Burst mode: pf = blocked firewall events (no Suricata required); suricata = alert stream.', 'protection'),
     'protection_threshold' => array('Burst threshold', 'number', 'Blocked packets (or alerts) per source IP within the window before a ban.', 'protection'),
     'protection_window' => array('Burst window (seconds)', 'number', 'Length of the sliding detection window.', 'protection'),
@@ -142,6 +143,7 @@ function pfsense_abuseipdb_gen_ini($v) {
         "protection_mode={$v['protection_mode']}\n" .
         "ioc_confidence_threshold={$v['ioc_confidence_threshold']}\n" .
         "ioc_cache_hours={$v['ioc_cache_hours']}\n" .
+        "ioc_daily_check_limit={$v['ioc_daily_check_limit']}\n" .
         "detection_source={$v['detection_source']}\n" .
         "protection_threshold={$v['protection_threshold']}\n" .
         "protection_window={$v['protection_window']}\n" .
@@ -206,6 +208,7 @@ foreach (array(
     'protection_mode' => 'burst',
     'ioc_confidence_threshold' => '75',
     'ioc_cache_hours' => '24',
+    'ioc_daily_check_limit' => '500',
     'detection_source' => 'pf',
     'protection_threshold' => '50',
     'protection_window' => '60',
@@ -245,6 +248,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
         if ($key === 'ioc_cache_hours' && $val !== '' && (int)$val < 1) {
             $input_errors[] = gettext('IoC cache must be at least 1 hour.');
+        }
+        if ($key === 'ioc_daily_check_limit' && $val !== '' && (int)$val < 1) {
+            $input_errors[] = gettext('IoC daily API check limit must be at least 1.');
         }
         $new[$key] = $val;
     }

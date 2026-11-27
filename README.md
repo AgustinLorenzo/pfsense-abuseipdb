@@ -96,9 +96,12 @@ the WAN IP are never banned, and a hard cap keeps a flood from exhausting
 memory.
 
 The optional **IoC reputation** protection mode checks public IPv4 sources
-from all logged inbound IPv4 events (`pass` and `block`) against AbuseIPDB. Sources at or above
-`ioc_confidence_threshold` are added to the same block table. Results are
-cached for `ioc_cache_hours` to limit API requests. This mode can only inspect
+from all logged inbound IPv4 events (`pass` and `block`) against AbuseIPDB.
+Sources at or above `ioc_confidence_threshold` are added to the same block
+table. Results are cached for `ioc_cache_hours` to limit API requests, and
+checks are capped at `ioc_daily_check_limit` attempts per UTC day (500 by
+default). The daily counter persists across service restarts and resets at
+UTC midnight; cached results do not consume the quota. This mode can only inspect
 packets logged by pfSense, so enable logging on the inbound rules whose traffic
 you want it to inspect. IoC mode uses the AbuseIPDB check API; it does not
 submit reports for these reputation matches.

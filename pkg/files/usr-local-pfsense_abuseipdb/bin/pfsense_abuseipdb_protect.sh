@@ -44,6 +44,7 @@ protection_threshold=$(config_grep protection_threshold)
 protection_window=$(config_grep protection_window)
 ioc_confidence_threshold=$(config_grep ioc_confidence_threshold)
 ioc_cache_hours=$(config_grep ioc_cache_hours)
+ioc_daily_check_limit=$(config_grep ioc_daily_check_limit)
 ban_time=$(config_grep ban_time)
 max_table_entries=$(config_grep max_table_entries)
 protection_report=$(config_grep protection_report)
@@ -60,6 +61,7 @@ protection_threshold=${protection_threshold:-50}
 protection_window=${protection_window:-60}
 ioc_confidence_threshold=${ioc_confidence_threshold:-75}
 ioc_cache_hours=${ioc_cache_hours:-24}
+ioc_daily_check_limit=${ioc_daily_check_limit:-500}
 ban_time=${ban_time:-86400}
 max_table_entries=${max_table_entries:-2000}
 protection_report=${protection_report:-yes}
@@ -81,7 +83,47 @@ log_operation() {
 
 state_file="/var/db/pfsense_abuseipdb_blocks.list"
 ioc_cache_file="/var/db/pfsense_abuseipdb_ioc.cache"
+ioc_quota_file="/var/db/pfsense_abuseipdb_ioc_quota"
 declare -A ioc_checked_at ioc_scores ioc_processed
+ioc_quota_day=""
+ioc_quota_count=0
+ioc_quota_warned_day=""
+
+load_ioc_quota() {
+  local today
+  if [ -f "${ioc_quota_file}" ]; then
+    read -r ioc_quota_day ioc_quota_count < "${ioc_quota_file}" || true
+  fi
+  [[ "${ioc_quota_day}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ioc_quota_day=""
+  [[ "${ioc_quota_count}" =~ ^[0-9]+$ ]] || ioc_quota_count=0
+  today=$(date -u '+%Y-%m-%d')
+  if [ "${ioc_quota_day}" != "${today}" ]; then
+    ioc_quota_day=${today}
+    ioc_quota_count=0
+  fi
+}
+
+reserve_ioc_check() {
+  local today
+  today=$(date -u '+%Y-%m-%d')
+  if [ "${ioc_quota_day}" != "${today}" ]; then
+    ioc_quota_day=${today}
+    ioc_quota_count=0
+    ioc_quota_warned_day=""
+  fi
+  if [ "${ioc_quota_count}" -ge "${ioc_daily_check_limit}" ]; then
+    if [ "${ioc_quota_warned_day}" != "${today}" ]; then
+      log_operation "IoC: daily AbuseIPDB check limit reached (${ioc_daily_check_limit}); checks resume at the next UTC day"
+      ioc_quota_warned_day=${today}
+    fi
+    return 1
+  fi
+  ioc_quota_count=$((ioc_quota_count + 1))
+  printf '%s %s\n' "${ioc_quota_day}" "${ioc_quota_count}" > "${ioc_quota_file}.new"
+  chmod 600 "${ioc_quota_file}.new"
+  mv "${ioc_quota_file}.new" "${ioc_quota_file}"
+  return 0
+}
 
 load_ioc_cache() {
   [ -f "${ioc_cache_file}" ] || return 0
@@ -217,6 +259,7 @@ ioc_check_ip() {
     log_operation "IoC: cannot check ${ip}; AbuseIPDB API token is missing"
     return 0
   fi
+  reserve_ioc_check || return 0
   response=$(curl -sS --max-time 15 -G https://api.abuseipdb.com/api/v2/check \
       --data-urlencode "ipAddress=${ip}" \
       -d maxAgeInDays=90 \
@@ -343,8 +386,9 @@ fi
 IFS="," read -ra suricata_whitelists <<< "$(config_grep suricata_whitelists)"
 
 if [ "${protection_mode}" == "ioc" ]; then
+  load_ioc_quota
   load_ioc_cache
-  log_operation "Protection engine started (mode: AbuseIPDB IoC, confidence >= ${ioc_confidence_threshold}, cache ${ioc_cache_hours}h)"
+  log_operation "Protection engine started (mode: AbuseIPDB IoC, confidence >= ${ioc_confidence_threshold}, cache ${ioc_cache_hours}h, daily check limit ${ioc_daily_check_limit}, already used ${ioc_quota_count})"
   tail -n0 -F /var/log/filter.log 2>/dev/null | while read -r line; do
     [[ "${line}" == *filterlog* ]] || continue
     data=${line#*filterlog*: }
