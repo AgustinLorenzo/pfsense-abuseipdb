@@ -66,6 +66,100 @@ if ($protection === 'yes') {
     exec("/sbin/pfctl -t abuseipdb_block -T show 2>/dev/null", $blocked);
 }
 
+/* Handle a deliberate removal from the managed pf table and expiry state. */
+$blocked_notice = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'unblock') {
+    $remove_ip = trim($_POST['ip'] ?? '');
+    if (!function_exists('csrf_check_tokens') || !csrf_check_tokens($_POST['__csrf_magic'] ?? '')) {
+        $blocked_notice = gettext('The form expired. Reload the page and try again.');
+    } elseif (filter_var($remove_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        exec('/sbin/pfctl -t abuseipdb_block -T delete ' . escapeshellarg($remove_ip) . ' 2>&1', $delete_output, $delete_status);
+        if ($delete_status === 0) {
+            $state_file = '/var/db/pfsense_abuseipdb_blocks.list';
+            if (is_readable($state_file) && is_writable($state_file)) {
+                $kept_state = array();
+                foreach (file($state_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $state_line) {
+                    $parts = preg_split('/\s+/', trim($state_line));
+                    if (($parts[0] ?? '') !== $remove_ip) {
+                        $kept_state[] = $state_line;
+                    }
+                }
+                if (file_put_contents($state_file, $kept_state ? implode("\n", $kept_state) . "\n" : '', LOCK_EX) === false) {
+                    $blocked_notice = sprintf(gettext('%s was removed until the service restarts, but its expiry state could not be updated.'), $remove_ip);
+                }
+            } elseif (file_exists($state_file)) {
+                $blocked_notice = sprintf(gettext('%s was removed until the service restarts, but its expiry state is not writable.'), $remove_ip);
+            }
+            if ($blocked_notice === '') {
+                $blocked_notice = sprintf(gettext('Removed %s from the block table.'), $remove_ip);
+            }
+            exec('/usr/bin/logger -t pfsense_abuseipdb ' . escapeshellarg('Manually unblocked ' . $remove_ip));
+        } else {
+            $blocked_notice = sprintf(gettext('Could not remove %s from the block table.'), $remove_ip);
+        }
+    } else {
+        $blocked_notice = gettext('Invalid IPv4 address.');
+    }
+    exec("/sbin/pfctl -t abuseipdb_block -T show 2>/dev/null", $blocked);
+}
+
+/* Use cached Lite API results for the ASN and country columns. */
+$blocked_meta = array();
+$ipinfo_token = '';
+$ipinfo_enabled = false;
+if (file_exists($pkg_ini)) {
+    foreach (file($pkg_ini, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) {
+        if (preg_match('/^ipinfo_token=(.*)$/', $l, $m)) {
+            $ipinfo_token = trim($m[1]);
+        } elseif (preg_match('/^show_ip_info=(.*)$/', $l, $m)) {
+            $ipinfo_enabled = trim($m[1]) === 'yes';
+        }
+    }
+}
+$meta_cache_file = '/var/db/pfsense_abuseipdb_ipinfo_cache.json';
+$meta_cache = array();
+if (is_readable($meta_cache_file)) {
+    $decoded_cache = json_decode(file_get_contents($meta_cache_file), true);
+    if (is_array($decoded_cache)) {
+        $meta_cache = $decoded_cache;
+    }
+}
+$now = time();
+foreach ($blocked as $blocked_ip) {
+    $blocked_ip = trim($blocked_ip);
+    if (!filter_var($blocked_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        continue;
+    }
+    $blocked_meta[$blocked_ip] = array('asn' => '', 'country' => '', 'reason' => '');
+    if (isset($meta_cache[$blocked_ip]) && ($now - (int)($meta_cache[$blocked_ip]['time'] ?? 0)) < 86400) {
+        $blocked_meta[$blocked_ip] = array_merge($blocked_meta[$blocked_ip], $meta_cache[$blocked_ip]['data'] ?? array());
+    } elseif ($ipinfo_enabled && $ipinfo_token !== '' && function_exists('curl_init')) {
+        $ch = curl_init('https://api.ipinfo.io/lite/' . rawurlencode($blocked_ip));
+        curl_setopt_array($ch, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 2, CURLOPT_HTTPHEADER => array('Authorization: Bearer ' . $ipinfo_token)));
+        $response = curl_exec($ch);
+        $http_code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $lookup = ($http_code === 200 && is_string($response)) ? json_decode($response, true) : null;
+        if (is_array($lookup)) {
+            $blocked_meta[$blocked_ip]['asn'] = (string)($lookup['asn'] ?? '');
+            $blocked_meta[$blocked_ip]['country'] = (string)($lookup['country'] ?? $lookup['country_code'] ?? '');
+        }
+        $meta_cache[$blocked_ip] = array('time' => $now, 'data' => $blocked_meta[$blocked_ip]);
+    }
+}
+if (!empty($meta_cache)) {
+    @file_put_contents($meta_cache_file, json_encode($meta_cache), LOCK_EX);
+}
+if (is_readable($block_log)) {
+    $reason_lines = array();
+    exec('/usr/bin/tail -n 5000 ' . escapeshellarg($block_log) . ' 2>/dev/null', $reason_lines);
+    foreach ($reason_lines as $reason_line) {
+        if (preg_match('/PROTECTED: banned (\d{1,3}(?:\.\d{1,3}){3}) for \d+s \((.*)\)/', $reason_line, $m) && isset($blocked_meta[$m[1]])) {
+            $blocked_meta[$m[1]]['reason'] = $m[2];
+        }
+    }
+}
+
 /* Sub-view selection */
 $views = array('overview', 'events', 'blocked', 'log');
 $view = $_GET['view'] ?? 'overview';
@@ -209,6 +303,10 @@ if (file_exists($block_log)) {
 	}
 </style>
 <?php
+$csrf_markup = '';
+if (function_exists('csrf_get_tokens')) {
+    $csrf_markup = '<input type="hidden" name="__csrf_magic" value="' . htmlspecialchars(csrf_get_tokens(), ENT_QUOTES) . '">';
+}
 
 /* Sub-view navigation (page reloads keep the auto-refresh parameters). */
 $subtabs = array(
@@ -355,10 +453,41 @@ $subtabs = array(
 	<div class="panel panel-default">
 		<div class="panel-heading"><h2 class="panel-title"><?= gettext('DDoS protection - blocked IPs') ?> (<?= count($blocked) ?>)</h2></div>
 		<div class="panel-body">
+<?php if ($blocked_notice !== ''): ?>
+			<div class="alert alert-info"><?= htmlspecialchars($blocked_notice) ?></div>
+<?php endif ?>
 <?php if (empty($blocked)): ?>
 			<p class="text-muted"><?= gettext('Block table is empty.') ?></p>
 <?php else: ?>
-			<pre class="abuseipdb-log"><?= htmlspecialchars(implode("\n", $blocked)) ?></pre>
+			<div class="table-responsive">
+				<table class="table table-striped table-hover table-condensed">
+					<thead><tr>
+						<th><?= gettext('IP address') ?></th>
+						<th><?= gettext('ASN') ?></th>
+						<th><?= gettext('Country') ?></th>
+						<th><?= gettext('Reason') ?></th>
+						<th><?= gettext('Action') ?></th>
+					</tr></thead>
+					<tbody>
+<?php foreach ($blocked as $blocked_ip): $blocked_ip = trim($blocked_ip); if (!isset($blocked_meta[$blocked_ip])) { continue; } ?>
+						<tr>
+							<td><?= htmlspecialchars($blocked_ip) ?></td>
+							<td><?= htmlspecialchars($blocked_meta[$blocked_ip]['asn'] ?: gettext('Unavailable')) ?></td>
+							<td><?= htmlspecialchars($blocked_meta[$blocked_ip]['country'] ?: gettext('Unavailable')) ?></td>
+							<td><?= htmlspecialchars($blocked_meta[$blocked_ip]['reason'] ?: gettext('Unknown')) ?></td>
+							<td>
+								<form method="post" action="status.php?view=blocked" style="display:inline;">
+									<?= $csrf_markup ?>
+									<input type="hidden" name="action" value="unblock">
+									<input type="hidden" name="ip" value="<?= htmlspecialchars($blocked_ip) ?>">
+									<button type="submit" class="btn btn-xs btn-danger" onclick="return confirm('<?= htmlspecialchars(gettext('Remove this IP from the block table?'), ENT_QUOTES) ?>');"><?= gettext('Remove') ?></button>
+								</form>
+							</td>
+						</tr>
+<?php endforeach ?>
+					</tbody>
+				</table>
+			</div>
 <?php endif ?>
 		</div>
 	</div>
