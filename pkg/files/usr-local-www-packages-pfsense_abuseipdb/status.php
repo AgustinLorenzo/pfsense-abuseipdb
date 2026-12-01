@@ -153,11 +153,26 @@ if (!empty($meta_cache)) {
 }
 if (is_readable($block_log)) {
     $reason_lines = array();
+    $detailed_reasons = array();
+    $report_reasons = array();
     exec('/usr/bin/tail -n 5000 ' . escapeshellarg($block_log) . ' 2>/dev/null', $reason_lines);
     foreach ($reason_lines as $reason_line) {
         if (preg_match('/PROTECTED: banned (\d{1,3}(?:\.\d{1,3}){3}) for \d+s \((.*)\)/', $reason_line, $m) && isset($blocked_meta[$m[1]])) {
             $blocked_meta[$m[1]]['reason'] = $m[2];
         }
+        if (preg_match('/Reporting IP: (\d{1,3}(?:\.\d{1,3}){3}) with comment: (.*)$/', $reason_line, $m) && isset($blocked_meta[$m[1]])) {
+            /* Prefer the detailed report comment over the short ban trigger. */
+            $report_reasons[$m[1]] = $m[2];
+        }
+        if (preg_match('/Blocked IP reason: (\d{1,3}(?:\.\d{1,3}){3}) with comment: (.*)$/', $reason_line, $m) && isset($blocked_meta[$m[1]])) {
+            $detailed_reasons[$m[1]] = $m[2];
+        }
+    }
+    foreach ($detailed_reasons as $blocked_ip => $detail) {
+        $blocked_meta[$blocked_ip]['reason'] = $detail;
+    }
+    foreach ($report_reasons as $reported_ip => $report_reason) {
+        $blocked_meta[$reported_ip]['reason'] = $report_reason;
     }
 }
 
@@ -297,6 +312,12 @@ if (file_exists($block_log)) {
 	.abuseipdb-quota-caption,
 	.abuseipdb-quota-note {
 		margin: 4px 0 0;
+	}
+	.abuseipdb-reason {
+		min-width: 280px;
+		max-width: 560px;
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	.abuseipdb-quota-progress {
 		height: 18px;
@@ -481,7 +502,7 @@ $subtabs = array(
                                 echo htmlspecialchars($asn_label ?: gettext('Unavailable'));
                             ?></td>
 							<td><?= htmlspecialchars($blocked_meta[$blocked_ip]['country'] ?: gettext('Unavailable')) ?></td>
-							<td><?= htmlspecialchars($blocked_meta[$blocked_ip]['reason'] ?: gettext('Unknown')) ?></td>
+							<td class="abuseipdb-reason"><?= htmlspecialchars($blocked_meta[$blocked_ip]['reason'] ?: gettext('Unknown')) ?></td>
 							<td>
 								<form method="post" action="status.php?view=blocked" style="display:inline;">
 									<?= $csrf_markup ?>

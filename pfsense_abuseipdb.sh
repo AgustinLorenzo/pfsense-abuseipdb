@@ -666,7 +666,7 @@ Abuse email     : ${whois_contact_email}
       if [ "${detection_source}" == "pf" ] || [ "${block_log_count:-0}" -gt "${report_limit}" ]; then
         # Skip if the IP was already reported within the cooldown window
         if [ "${report_cooldown:-900}" -gt 0 ]; then
-          last_reported=$(grep "Reporting IP: ${ip} with comment" "${block_log_file}" 2>/dev/null | tail -n 1 | awk '{print $1, $2}') || true
+          last_reported=$(grep -F "Reporting IP: ${ip} with comment" "${block_log_file}" 2>/dev/null | tail -n 1 | awk '{print $1, $2}') || true
           if [ -n "${last_reported}" ]; then
             last_reported_epoch=$(date -j -f "%Y-%m-%d %H:%M:%S" "${last_reported}" +%s 2>/dev/null || date -d "${last_reported}" +%s 2>/dev/null || echo 0)
             now_epoch=$(date +%s)
@@ -685,15 +685,28 @@ Abuse email     : ${whois_contact_email}
         # fresh evidence and keeps X-ARF payloads sane)
         # Full-file evidence grep (X-ARF payload); reports are rare after the
         # cooldown, so the scan cost is acceptable
-        if [ "${send_abuseipdb_report}" != "yes" ]; then
-          echo "AbuseIPDB report submission is disabled."
-        elif [ "${detection_source}" == "pf" ]; then
-          # pf mode already prepared comment/counts/logs at the loop top
-          :
-        else
+        if [ "${detection_source}" != "pf" ]; then
           logs=$(grep -F "${ip}" "${ALERTS_FILE}" 2>/dev/null || true)
           # Construct the comment string for other triggers
           comment="${detection_label} ${block_log_count} attacks from $ip.; ${message}; IP: ${ip}; Ports: ${ports}; Direction: ${direction}; Trigger: ${signature_category}; Category: ${category}; Severity: ${severity}"
+        fi
+        # Keep the detailed context for the Blocked IPs view even when
+        # submission to AbuseIPDB is switched off or the score is too low.
+        # Rate-limit this diagnostic independently from actual reports.
+        log_reason=yes
+        if [ "${report_cooldown:-900}" -gt 0 ]; then
+          last_reason=$(grep -F "Blocked IP reason: ${ip} with comment" "${block_log_file}" 2>/dev/null | tail -n 1 | awk '{print $1, $2}') || true
+          if [ -n "${last_reason}" ]; then
+            last_reason_epoch=$(date -j -f "%Y-%m-%d %H:%M:%S" "${last_reason}" +%s 2>/dev/null || date -d "${last_reason}" +%s 2>/dev/null || echo 0)
+            now_epoch=$(date +%s)
+            if [ "${last_reason_epoch:-0}" -gt 0 ] && [ "$((now_epoch - last_reason_epoch))" -lt "${report_cooldown:-900}" ]; then
+              log_reason=no
+            fi
+          fi
+        fi
+        [ "${log_reason}" == "no" ] || log_operation "Blocked IP reason: ${ip} with comment: ${comment}"
+        if [ "${send_abuseipdb_report}" != "yes" ]; then
+          echo "AbuseIPDB report submission is disabled."
         fi
 
         ABUSEIPDB_CHECK=$(curl -sG https://api.abuseipdb.com/api/v2/check \
