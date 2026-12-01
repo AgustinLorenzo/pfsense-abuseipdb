@@ -84,6 +84,7 @@ log_operation() {
 }
 
 state_file="/var/db/pfsense_abuseipdb_blocks.list"
+sync_blocklist_script="/usr/local/pfsense_abuseipdb/bin/pfsense_abuseipdb_sync_blocklist.sh"
 ioc_cache_file="/var/db/pfsense_abuseipdb_ioc.cache"
 ioc_quota_file="/var/db/pfsense_abuseipdb_ioc_quota"
 declare -A ioc_checked_at ioc_scores ioc_processed
@@ -154,11 +155,19 @@ save_ioc_cache() {
 }
 
 table_count() {
-  pfctl -t abuseipdb_block -T show 2>/dev/null | grep -c . || true
+  pfctl -t abuseipdb_block -T show 2>/dev/null | grep -vc '^127\.0\.0\.1$' || true
+}
+
+sync_blocklist() {
+  if ! "${sync_blocklist_script}"; then
+    log_operation "ERROR: failed to synchronize URL Table blocklist"
+    return 1
+  fi
 }
 
 prune_expired() {
   local now_epoch=$1
+  local changed=no
   [ -f "${state_file}" ] || return 0
   : > "${state_file}.new"
   while read -r ip expiry; do
@@ -166,10 +175,12 @@ prune_expired() {
     if [ "${expiry}" -gt "${now_epoch}" ]; then
       echo "${ip} ${expiry}" >> "${state_file}.new"
     else
+      changed=yes
       pfctl -t abuseipdb_block -T delete "${ip}" >/dev/null 2>&1 || true
     fi
   done < "${state_file}"
   mv "${state_file}.new" "${state_file}"
+  [ "${changed}" == "no" ] || sync_blocklist || true
 }
 
 table_add() {
@@ -185,6 +196,7 @@ table_add() {
     return 1
   fi
   echo "${ip} $(( $(date +%s) + ban_time ))" >> "${state_file}"
+  sync_blocklist || true
   log_operation "PROTECTED: banned ${ip} for ${ban_time}s (${reason})"
 }
 
@@ -401,6 +413,7 @@ if [ -f "${state_file}" ]; then
     fi
   done < "${state_file}"
   mv "${state_file}.new" "${state_file}"
+  sync_blocklist || true
 fi
 
 IFS="," read -ra suricata_whitelists <<< "$(config_grep suricata_whitelists)"

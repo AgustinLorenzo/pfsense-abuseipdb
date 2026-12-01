@@ -64,6 +64,9 @@ $detection_label = $detection_labels[$detection_source] ?? gettext('Suricata ale
 $blocked = array();
 if ($protection === 'yes') {
     exec("/sbin/pfctl -t abuseipdb_block -T show 2>/dev/null", $blocked);
+    $blocked = array_values(array_filter(array_map('trim', $blocked), function ($ip) {
+        return $ip !== '127.0.0.1';
+    }));
 }
 
 /* Handle a deliberate removal from the managed pf table and expiry state. */
@@ -73,34 +76,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'unblo
     if (!function_exists('csrf_check_tokens') || !csrf_check_tokens($_POST['__csrf_magic'] ?? '')) {
         $blocked_notice = gettext('The form expired. Reload the page and try again.');
     } elseif (filter_var($remove_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-        exec('/sbin/pfctl -t abuseipdb_block -T delete ' . escapeshellarg($remove_ip) . ' 2>&1', $delete_output, $delete_status);
-        if ($delete_status === 0) {
-            $state_file = '/var/db/pfsense_abuseipdb_blocks.list';
-            if (is_readable($state_file) && is_writable($state_file)) {
-                $kept_state = array();
-                foreach (file($state_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $state_line) {
-                    $parts = preg_split('/\s+/', trim($state_line));
-                    if (($parts[0] ?? '') !== $remove_ip) {
-                        $kept_state[] = $state_line;
-                    }
+        $state_file = '/var/db/pfsense_abuseipdb_blocks.list';
+        if (is_readable($state_file) && is_writable($state_file)) {
+            $kept_state = array();
+            foreach (file($state_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $state_line) {
+                $parts = preg_split('/\s+/', trim($state_line));
+                if (($parts[0] ?? '') !== $remove_ip) {
+                    $kept_state[] = $state_line;
                 }
-                if (file_put_contents($state_file, $kept_state ? implode("\n", $kept_state) . "\n" : '', LOCK_EX) === false) {
-                    $blocked_notice = sprintf(gettext('%s was removed until the service restarts, but its expiry state could not be updated.'), $remove_ip);
+            }
+            $state_tmp = $state_file . '.new';
+            if (file_put_contents($state_tmp, $kept_state ? implode("\n", $kept_state) . "\n" : '', LOCK_EX) !== false && rename($state_tmp, $state_file)) {
+                exec('/usr/local/pfsense_abuseipdb/bin/pfsense_abuseipdb_sync_blocklist.sh 2>&1', $sync_output, $sync_status);
+                if ($sync_status === 0) {
+                    $blocked_notice = sprintf(gettext('Removed %s from the block table.'), $remove_ip);
+                    exec('/usr/bin/logger -t pfsense_abuseipdb ' . escapeshellarg('Manually unblocked ' . $remove_ip));
+                } else {
+                    $blocked_notice = sprintf(gettext('Could not update the URL Table after removing %s.'), $remove_ip);
                 }
-            } elseif (file_exists($state_file)) {
-                $blocked_notice = sprintf(gettext('%s was removed until the service restarts, but its expiry state is not writable.'), $remove_ip);
+            } else {
+                @unlink($state_tmp);
+                $blocked_notice = sprintf(gettext('Could not update the expiry state for %s.'), $remove_ip);
             }
-            if ($blocked_notice === '') {
-                $blocked_notice = sprintf(gettext('Removed %s from the block table.'), $remove_ip);
-            }
-            exec('/usr/bin/logger -t pfsense_abuseipdb ' . escapeshellarg('Manually unblocked ' . $remove_ip));
         } else {
-            $blocked_notice = sprintf(gettext('Could not remove %s from the block table.'), $remove_ip);
+            $blocked_notice = gettext('The blocklist state is unavailable or not writable.');
         }
     } else {
         $blocked_notice = gettext('Invalid IPv4 address.');
     }
     exec("/sbin/pfctl -t abuseipdb_block -T show 2>/dev/null", $blocked);
+    $blocked = array_values(array_filter(array_map('trim', $blocked), function ($ip) {
+        return $ip !== '127.0.0.1';
+    }));
 }
 
 /* Use cached Lite API results for the ASN and country columns. */

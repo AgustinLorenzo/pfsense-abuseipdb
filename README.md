@@ -93,7 +93,9 @@ Suricata alerts per source IP in a sliding window. When an IP crosses
 `abuseipdb_block` pf table (referenced by an auto-created floating WAN block
 rule) for `ban_time` seconds. Whitelist tables, private/LAN addresses and
 the WAN IP are never banned, and a hard cap keeps a flood from exhausting
-memory.
+memory. The package manages this as a pfSense **URL Table (IPs)** alias backed
+by a local file feed, so active bans persist across filter reloads; the former
+Host alias is migrated automatically when protection is enabled.
 
 The optional **IoC reputation** protection mode checks public IPv4 sources
 from logged inbound IPv4 events (`pass` and `block`) against AbuseIPDB, limited
@@ -237,7 +239,8 @@ before any API call.
 
 The protection engine keeps its own state in
 `/var/db/pfsense_abuseipdb_blocks.list` (IP + expiry) so bans survive
-service restarts and are re-applied after a pfSense filter reload or reboot.
+service restarts. A local URL Table feed and pfSense alias table are rebuilt
+from this expiry state so bans survive filter reloads and reboots.
 Every successful report is also recorded as JSON in
 `/var/log/abuseipdb_reports.log` for the Reports page.
 

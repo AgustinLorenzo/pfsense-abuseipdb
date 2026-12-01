@@ -23,6 +23,8 @@ mkdir -p "$STAGE/$PBASE/bin" "$STAGE/$PBASE/etc" "$STAGE/$PBASE/sbin" \
 install -m 0755 "$REPO/pfsense_abuseipdb.sh" "$STAGE/$PBASE/bin/pfsense_abuseipdb.sh"
 install -m 0755 "$PKGDIR/files/usr-local-pfsense_abuseipdb/bin/pfsense_abuseipdb_protect.sh" \
 	"$STAGE/$PBASE/bin/pfsense_abuseipdb_protect.sh"
+install -m 0755 "$PKGDIR/files/usr-local-pfsense_abuseipdb/bin/pfsense_abuseipdb_sync_blocklist.sh" \
+	"$STAGE/$PBASE/bin/pfsense_abuseipdb_sync_blocklist.sh"
 install -m 0644 "$REPO/example_pfsense_abuseipdb.ini" "$STAGE/$PBASE/etc/example_pfsense_abuseipdb.ini"
 install -m 0644 "$PKGDIR/files/usr-local-pfsense_abuseipdb/share/pfsense_abuseipdb.xml" \
 	"$STAGE/$PBASE/share/pfsense_abuseipdb.xml"
