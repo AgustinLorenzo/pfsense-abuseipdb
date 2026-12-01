@@ -130,8 +130,8 @@ foreach ($blocked as $blocked_ip) {
     if (!filter_var($blocked_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
         continue;
     }
-    $blocked_meta[$blocked_ip] = array('asn' => '', 'country' => '', 'reason' => '');
-    if (isset($meta_cache[$blocked_ip]) && ($now - (int)($meta_cache[$blocked_ip]['time'] ?? 0)) < 86400) {
+    $blocked_meta[$blocked_ip] = array('asn' => '', 'as_name' => '', 'country' => '', 'reason' => '');
+    if (isset($meta_cache[$blocked_ip]) && isset($meta_cache[$blocked_ip]['data']['as_name']) && ($now - (int)($meta_cache[$blocked_ip]['time'] ?? 0)) < 86400) {
         $blocked_meta[$blocked_ip] = array_merge($blocked_meta[$blocked_ip], $meta_cache[$blocked_ip]['data'] ?? array());
     } elseif ($ipinfo_enabled && $ipinfo_token !== '' && function_exists('curl_init')) {
         $ch = curl_init('https://api.ipinfo.io/lite/' . rawurlencode($blocked_ip));
@@ -142,6 +142,7 @@ foreach ($blocked as $blocked_ip) {
         $lookup = ($http_code === 200 && is_string($response)) ? json_decode($response, true) : null;
         if (is_array($lookup)) {
             $blocked_meta[$blocked_ip]['asn'] = (string)($lookup['asn'] ?? '');
+            $blocked_meta[$blocked_ip]['as_name'] = (string)($lookup['as_name'] ?? '');
             $blocked_meta[$blocked_ip]['country'] = (string)($lookup['country'] ?? $lookup['country_code'] ?? '');
         }
         $meta_cache[$blocked_ip] = array('time' => $now, 'data' => $blocked_meta[$blocked_ip]);
@@ -463,7 +464,7 @@ $subtabs = array(
 				<table class="table table-striped table-hover table-condensed">
 					<thead><tr>
 						<th><?= gettext('IP address') ?></th>
-						<th><?= gettext('ASN') ?></th>
+						<th><?= gettext('ASN / Organization') ?></th>
 						<th><?= gettext('Country') ?></th>
 						<th><?= gettext('Reason') ?></th>
 						<th><?= gettext('Action') ?></th>
@@ -472,7 +473,13 @@ $subtabs = array(
 <?php foreach ($blocked as $blocked_ip): $blocked_ip = trim($blocked_ip); if (!isset($blocked_meta[$blocked_ip])) { continue; } ?>
 						<tr>
 							<td><?= htmlspecialchars($blocked_ip) ?></td>
-							<td><?= htmlspecialchars($blocked_meta[$blocked_ip]['asn'] ?: gettext('Unavailable')) ?></td>
+							<td><?php
+                                $asn_label = $blocked_meta[$blocked_ip]['asn'];
+                                if ($blocked_meta[$blocked_ip]['as_name'] !== '') {
+                                    $asn_label .= ($asn_label !== '' ? ' - ' : '') . $blocked_meta[$blocked_ip]['as_name'];
+                                }
+                                echo htmlspecialchars($asn_label ?: gettext('Unavailable'));
+                            ?></td>
 							<td><?= htmlspecialchars($blocked_meta[$blocked_ip]['country'] ?: gettext('Unavailable')) ?></td>
 							<td><?= htmlspecialchars($blocked_meta[$blocked_ip]['reason'] ?: gettext('Unknown')) ?></td>
 							<td>
