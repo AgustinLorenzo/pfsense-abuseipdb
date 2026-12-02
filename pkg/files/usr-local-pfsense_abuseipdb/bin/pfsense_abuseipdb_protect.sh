@@ -197,6 +197,10 @@ table_add() {
   fi
   echo "${ip} $(( $(date +%s) + ban_time ))" >> "${state_file}"
   sync_blocklist || true
+  # Existing PF states bypass rule evaluation, so terminate this host's
+  # sessions after adding it to the block table. Its next packet will then
+  # be evaluated against the new floating block rule.
+  pfctl -k "${ip}" >/dev/null 2>&1 || true
   log_operation "PROTECTED: banned ${ip} for ${ban_time}s (${reason})"
 }
 
@@ -281,7 +285,6 @@ ioc_check_ip() {
         reason="AbuseIPDB IoC confidence ${score} >= ${ioc_confidence_threshold}"
         if table_add "${ip}" "${reason}"; then
           blocked_until[${ip}]=$((now + ban_time))
-          pfctl -k "${ip}" >/dev/null 2>&1 || true
         fi
       fi
       return 0
@@ -313,7 +316,6 @@ ioc_check_ip() {
     reason="AbuseIPDB IoC confidence ${score} >= ${ioc_confidence_threshold}"
     if table_add "${ip}" "${reason}"; then
       blocked_until[${ip}]=$((now + ban_time))
-      pfctl -k "${ip}" >/dev/null 2>&1 || true
     fi
   fi
 }
