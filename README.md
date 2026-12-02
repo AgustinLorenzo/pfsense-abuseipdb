@@ -90,8 +90,9 @@ X-ARF report with the evidence attached.
 **Protection engine** — counts blocked packets (native pf `filter.log`) or
 Suricata alerts per source IP in a sliding window. When an IP crosses
 `protection_threshold` within `protection_window` seconds it is added to the
-`abuseipdb_block` pf table (referenced by an auto-created floating WAN block
-rule) for `ban_time` seconds. Whitelist tables, private/LAN addresses and
+`abuseipdb_block` pf table for `ban_time` seconds. Create a firewall rule that
+references this alias and choose the interface and direction that fit your
+network. Whitelist tables, private/LAN addresses and
 the WAN IP are never banned, and a hard cap keeps a flood from exhausting
 memory. The package manages this as a pfSense **URL Table (IPs)** alias backed
 by a local file feed, so active bans persist across filter reloads; the former

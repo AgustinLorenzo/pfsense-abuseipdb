@@ -36,7 +36,7 @@ $fields = array(
     'notifications' => array('pfSense notifications', 'select', 'Notify the admin via System > Advanced > Notifications channels on report errors (max 1 per hour).', 'general'),
     'suricata_whitelists' => array('Whitelist pf tables', 'text', 'Comma-separated pf table names used to whitelist source IPs.', 'general'),
     /* Protection */
-    'protection' => array('DDoS protection', 'select', 'Burst-detect attackers and block them via a pf table + floating block rule. Off by default.', 'protection'),
+    'protection' => array('DDoS protection', 'select', 'Detect attackers and maintain the abuseipdb_block URL Table. Create your own firewall rule referencing this alias to block them. Off by default.', 'protection'),
     'protection_mode' => array('Protection mode', 'protection_mode', 'Burst detects blocked packets or Suricata alerts. IoC checks public IPv4 sources on selected logged inbound ports. Combined mode runs both.', 'protection'),
     'ioc_confidence_threshold' => array('IoC confidence threshold', 'number', 'In IoC mode, block an IP when its AbuseIPDB confidence score is at least this value (1-100).', 'protection'),
     'ioc_cache_hours' => array('IoC cache (hours)', 'number', 'Cache AbuseIPDB check results for this many hours to limit API requests.', 'protection'),
