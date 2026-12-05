@@ -110,6 +110,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'unblo
     }));
 }
 
+/* Clear every managed ban from both the expiry state and the live URL Table. */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'unblock_all') {
+    if (!function_exists('csrf_check_tokens') || !csrf_check_tokens($_POST['__csrf_magic'] ?? '')) {
+        $blocked_notice = gettext('The form expired. Reload the page and try again.');
+    } else {
+        $state_file = '/var/db/pfsense_abuseipdb_blocks.list';
+        $state_tmp = $state_file . '.new';
+        if (is_writable($state_file) && file_put_contents($state_tmp, '', LOCK_EX) !== false && rename($state_tmp, $state_file)) {
+            exec('/usr/local/pfsense_abuseipdb/bin/pfsense_abuseipdb_sync_blocklist.sh 2>&1', $sync_output, $sync_status);
+            if ($sync_status === 0) {
+                $blocked_notice = gettext('All IPs were removed from the block table.');
+                exec('/usr/bin/logger -t pfsense_abuseipdb ' . escapeshellarg('Manually unblocked all IPs'));
+            } else {
+                $blocked_notice = gettext('Could not update the URL Table after removing all IPs.');
+            }
+        } else {
+            @unlink($state_tmp);
+            $blocked_notice = gettext('The blocklist state is unavailable or not writable.');
+        }
+    }
+    exec("/sbin/pfctl -t abuseipdb_block -T show 2>/dev/null", $blocked);
+    $blocked = array_values(array_filter(array_map('trim', $blocked), function ($ip) {
+        return $ip !== '127.0.0.1';
+    }));
+}
+
 /* Use cached Lite API results for the ASN and country columns. */
 $blocked_meta = array();
 $ipinfo_token = '';
@@ -488,6 +514,11 @@ $subtabs = array(
 <?php if (empty($blocked)): ?>
 			<p class="text-muted"><?= gettext('Block table is empty.') ?></p>
 <?php else: ?>
+			<form method="post" action="status.php?view=blocked" style="margin-bottom: 15px;">
+				<?= $csrf_markup ?>
+				<input type="hidden" name="action" value="unblock_all">
+				<button type="submit" class="btn btn-danger" onclick="return confirm('<?= htmlspecialchars(gettext('Remove all IPs from the block table?'), ENT_QUOTES) ?>');"><?= gettext('Remove all') ?></button>
+			</form>
 			<div class="table-responsive">
 				<table class="table table-striped table-hover table-condensed">
 					<thead><tr>
